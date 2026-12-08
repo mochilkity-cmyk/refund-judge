@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Refund Judge — Juri AI untuk Sengketa Refund</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f6f4ef; color: #1e1b16; line-height: 1.5; }
+  header { background: #1e1b16; color: #f6f4ef; padding: 28px 20px; }
+  header h1 { margin: 0 0 6px; font-size: 28px; }
+  header p { margin: 0; opacity: .85; max-width: 720px; }
+  main { max-width: 860px; margin: 0 auto; padding: 20px; }
+  section { background: #fff; border: 1px solid #e3ddd2; border-radius: 12px; padding: 18px 20px; margin-bottom: 18px; }
+  h2 { margin: 0 0 12px; font-size: 20px; }
+  h3 { margin: 18px 0 8px; font-size: 16px; }
+  label { display: block; font-weight: 600; margin: 10px 0 4px; font-size: 14px; }
+  input[type=text], textarea, select { width: 100%; padding: 9px 10px; border: 1px solid #cfc8b8; border-radius: 8px; font: inherit; background: #fffdf8; }
+  textarea { min-height: 90px; resize: vertical; }
+  button { background: #1e1b16; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; margin-top: 12px; }
+  button.secondary { background: #fff; color: #1e1b16; border: 1px solid #1e1b16; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button + button { margin-left: 8px; }
+  .muted { color: #6b6257; font-size: 13px; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .status { margin-top: 10px; font-size: 14px; }
+  .status.ok { color: #166534; }
+  .status.err { color: #b91c1c; }
+  .status.busy { color: #92400e; }
+  .case { border: 1px solid #e3ddd2; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }
+  .case:hover { border-color: #1e1b16; }
+  .case.selected { border-color: #1e1b16; border-width: 2px; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 20px; margin-left: 6px; }
+  .badge.open { background: #fef3c7; color: #92400e; }
+  .badge.refund { background: #dcfce7; color: #166534; }
+  .badge.no_refund { background: #fee2e2; color: #b91c1c; }
+  .evidence { background: #f6f4ef; border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; margin: 6px 0; }
+  .verdict-box { border: 2px solid #1e1b16; border-radius: 10px; padding: 12px 14px; margin-top: 10px; }
+  .policy li { margin-bottom: 6px; }
+  .demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .demo-grid button { margin-top: 0; width: 100%; text-align: left; font-weight: 500; }
+  @media (max-width: 600px) { .demo-grid { grid-template-columns: 1fr; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "genlayer-js": "https://esm.sh/genlayer-js@2.2.0",
+    "genlayer-js/chains": "https://esm.sh/genlayer-js@2.2.0/chains"
+  }
+}
+</script>
+</head>
+<body>
+<header>
+  <h1>⚖️ Refund Judge</h1>
+  <p>Juri AI di GenLayer yang memutuskan sengketa refund kecil antara pembeli dan penjual — berdasarkan kebijakan refund yang dipublikasikan. Putusan dan alasannya tersimpan on-chain.</p>
+</header>
+
+<main>
+  <section id="connection">
+    <h2>Koneksi</h2>
+    <p class="muted">Jaringan: <strong>GenLayer StudioNet</strong> (chain 61999) · RPC: <span class="mono" id="rpcUrl"></span></p>
+    <p>Kontrak: <span class="mono" id="contractAddr"></span></p>
+    <p>Akun demo kamu: <span class="mono" id="accountAddr"></span>
+      <button class="secondary" id="newAccountBtn" type="button">Buat akun baru</button>
+      <button class="secondary" id="metamaskBtn" type="button">Hubungkan MetaMask</button>
+    </p>
+    <p class="muted">Menulis ke kontrak butuh test GEN di akun ini (StudioNet). Kalau transaksi gagal karena fee, isi dulu akunnya dari faucet Studio — lihat README. Membaca daftar kasus gratis, tanpa wallet.</p>
+    <p class="status" id="connStatus"></p>
+  </section>
+
+  <section id="fileCase">
+    <h2>Ajukan Kasus Baru</h2>
+    <form id="openCaseForm">
+      <label for="seller">Penjual</label>
+      <input type="text" id="seller" placeholder="cth: Toko Batik Laras" required>
+      <label for="buyer">Pembeli</label>
+      <input type="text" id="buyer" placeholder="cth: Budi" required>
+      <label for="item">Barang</label>
+      <input type="text" id="item" placeholder="cth: Kemeja batik ukuran M" required>
+      <label for="amount">Harga / jumlah</label>
+      <input type="text" id="amount" placeholder="cth: Rp150.000" required>
+      <button type="submit" id="openCaseBtn">Buka kasus</button>
+    </form>
+    <p class="status" id="openCaseStatus"></p>
+
+    <h3>Atau coba kasus demo</h3>
+    <p class="muted">Satu klik membuka kasus demo (lengkap dengan bukti kedua pihak) — lalu minta juri memutuskan.</p>
+    <div class="demo-grid" id="demoGrid"></div>
+    <p class="status" id="demoStatus"></p>
+  </section>
+
+  <section id="caseList">
+    <h2>Daftar Kasus <button class="secondary" id="refreshBtn" type="button">Muat ulang</button></h2>
+    <p class="status" id="listStatus"></p>
+    <div id="cases"></div>
+  </section>
+
+  <section id="caseDetail" hidden>
+    <h2>Detail Kasus <span id="detailTitle"></span></h2>
+    <div id="detailBody"></div>
+
+    <h3>Tambah bukti</h3>
+    <form id="evidenceForm">
+      <label for="evSide">Pihak</label>
+      <select id="evSide">
+        <option value="buyer">Pembeli</option>
+        <option value="seller">Penjual</option>
+      </select>
+      <label for="evText">Bukti (detail pesanan, isi chat, janji vs yang diterima, foto — tulis sebagai teks)</label>
+      <textarea id="evText" placeholder="cth: Saya pesan kemeja batik ukuran M, yang datang kemeja polos ukuran L. Foto paket ada di chat tanggal 5 Des." required></textarea>
+      <button type="submit" id="evidenceBtn">Kirim bukti</button>
+    </form>
+    <p class="status" id="evidenceStatus"></p>
+
+    <h3>Minta putusan juri</h3>
+    <p class="muted">Juri on-chain membaca semua bukti dan memutuskan di bawah kebijakan refund v1.0. Proses konsensus validator butuh waktu (biasanya puluhan detik sampai beberapa menit).</p>
+    <button id="ruleBtn" type="button">⚖️ Minta juri memutuskan</button>
+    <p class="status" id="ruleStatus"></p>
+  </section>
+
+  <section id="policy">
+    <h2>Kebijakan Refund v1.0</h2>
+    <p class="muted">Inilah aturan yang diterapkan juri pada setiap kasus. Putusan selalu mengacu ke salah satu aturan ini.</p>
+    <ol class="policy">
+      <li><strong>R1 — Barang salah kirim</strong> (pembeli menerima barang yang berbeda dari pesanan) → <strong>refund</strong>.</li>
+      <li><strong>R2 — Barang rusak / cacat / tidak berfungsi</strong> saat diterima → <strong>refund</strong>.</li>
+      <li><strong>R3 — Barang tidak pernah sampai</strong> dan penjual tidak bisa menunjukkan bukti pengiriman → <strong>refund</strong>.</li>
+      <li><strong>R4 — Barang sesuai pesanan dan berfungsi</strong>, pembeli hanya berubah pikiran → <strong>tidak ada refund</strong>.</li>
+      <li><strong>R5 — Pembeli merusak barang</strong> setelah diterima → <strong>tidak ada refund</strong>.</li>
+      <li><strong>R6 — Tidak ada bukti yang bisa dipakai</strong> dari kedua pihak → <strong>tidak ada refund</strong> (yang mengklaim refund harus menunjukkan bukti).</li>
+      <li><strong>R7 — Bukti benar-benar berimbang</strong> → <strong>tidak ada refund</strong>.</li>
+    </ol>
+    <p class="muted">Putusan bersifat biner: refund atau tidak ada refund (belum ada refund sebagian). Versi ini hanya memutuskan — belum ada escrow, jadi tidak ada uang yang bergerak otomatis. Escrow adalah langkah berikutnya (lihat README).</p>
+  </section>
+</main>
+
+<script type="module">
+/* ================================================================
+   CONFIG — ISI SETELAH DEPLOY
+   1. Deploy contracts/refund_judge.py di GenLayer Studio (StudioNet).
+   2. Salin alamat kontrak ke CONTRACT_ADDRESS di bawah ini.
+   3. STUDIO_RPC_URL sudah benar untuk StudioNet; ganti hanya kalau
+      kamu memakai endpoint lain.
+   ================================================================ */
+const CONFIG = {
+  CONTRACT_ADDRESS: "0x0000000000000000000000000000000000000000", // <-- GANTI DENGAN ALAMAT KONTRAK SETELAH DEPLOY
+  STUDIO_RPC_URL: "https://studio.genlayer.com/api",
+  POLICY_VERSION: "1.0",
+};
+
+/* Kasus demo (lihat README untuk bukti lengkap + putusan yang diharapkan). */
+const DEMO_CASES = [
+  {
+    name: "1 — Barang salah kirim → refund",
+    seller: "Toko Batik Laras", buyer: "Budi",
+    item: "Kemeja batik ukuran M", amount: "Rp150.000",
+    buyerEvidence: "Saya pesan kemeja batik ukuran M lewat WhatsApp tanggal 5 Des. Yang datang kemeja polos ukuran L, bukan batik. Foto paket dan isi chat sudah saya kirim ke penjual.",
+    sellerEvidence: "Maaf, ada kesalahan di gudang, pesanan tertukar dengan pembeli lain. Kami akui barang yang dikirim memang bukan batik ukuran M.",
+  },
+  {
+    name: "2 — Barang rusak saat diterima → refund",
+    seller: "Keramik Cantik", buyer: "Sari",
+    item: "Mug keramik handmade", amount: "Rp85.000",
+    buyerEvidence: "Mug datang dengan retak di bagian pegangan. Packing hanya bubble wrap tipis, tidak ada kardus pelindung. Foto retaknya saya kirim begitu paket dibuka.",
+    sellerEvidence: "Mug dicek sebelum kirim dalam kondisi baik. Tapi kami akui packing kami tipis dan kurir sempat membanting paket menurut tracking.",
+  },
+  {
+    name: "3 — Barang tidak pernah sampai → refund",
+    seller: "BukuKita Store", buyer: "Andi",
+    item: "Novel 'Laut Bercerita'", amount: "Rp99.000",
+    buyerEvidence: "Sudah 10 hari sejak pembayaran, paket tidak pernah datang. Nomor resi yang diberikan penjual tidak terlacak di website ekspedisi.",
+    sellerEvidence: "Kami sudah serahkan paket ke ekspedisi, tapi kami tidak bisa menunjukkan bukti serah terima atau resi yang valid.",
+  },
+  {
+    name: "4 — Berubah pikiran → tidak ada refund",
+    seller: "Sneakers Hub", buyer: "Rina",
+    item: "Sepatu sneakers putih ukuran 38", amount: "Rp450.000",
+    buyerEvidence: "Saya berubah pikiran setelah sepatu datang, warnanya ternyata tidak cocok dengan tas saya. Saya minta refund.",
+    sellerEvidence: "Sepatu yang dikirim persis seperti di foto katalog: putih, ukuran 38, baru, tidak ada cacat. Pembeli mengonfirmasi barang sudah diterima dalam kondisi baik.",
+  },
+];
+
+import { createClient, createAccount, generatePrivateKey } from "genlayer-js";
+import { studionet } from "genlayer-js/chains";
+
+/* ---------- state ---------- */
+const $ = (id) => document.getElementById(id);
+const PLACEHOLDER = "0x0000000000000000000000000000000000000000";
+const contractReady = CONFIG.CONTRACT_ADDRESS && CONFIG.CONTRACT_ADDRESS !== PLACEHOLDER;
+let client = null;
+let account = null;      // local demo account (genlayer-js) or MetaMask address
+let usingMetaMask = false;
+let selectedCaseId = null;
+
+$("rpcUrl").textContent = CONFIG.STUDIO_RPC_URL;
+$("contractAddr").textContent = contractReady ? CONFIG.CONTRACT_ADDRESS : CONFIG.CONTRACT_ADDRESS + "  (belum diisi — deploy dulu, lihat README)";
+if (!contractReady) {
+  ["openCaseBtn", "evidenceBtn", "ruleBtn"].forEach((id) => { $(id).disabled = true; });
+  document.querySelectorAll("#demoGrid button").forEach((b) => { b.disabled = true; });
+}
+
+/* ---------- helpers ---------- */
+function setStatus(el, msg, kind) {
+  el.textContent = msg;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+/** genlayer-js returns decoded values; u256 may arrive as bigint. */
+function norm(v) {
+  if (typeof v === "bigint") return Number(v);
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    const out = {};
+    for (const [k, val] of Object.entries(v)) out[k] = norm(val);
+    return out;
+  }
+  return v;
+}
+function verdictBadge(c) {
+  if (c.status === "ruled") {
+    return c.verdict === "refund"
+      ? '<span class="badge refund">REFUND</span>'
+      : '<span class="badge no_refund">TIDAK ADA REFUND</span>';
+  }
+  return '<span class="badge open">BELUM DIPUTUS</span>';
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (ch) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
+}
+
+/* ---------- account: local demo account (official template pattern) ---------- */
+function loadLocalAccount() {
+  let pk = localStorage.getItem("refundJudgePrivateKey");
+  if (!pk) {
+    pk = generatePrivateKey();
+    localStorage.setItem("refundJudgePrivateKey", pk);
+  }
+  return createAccount(pk);
+}
+function buildClient() {
+  const cfg = { chain: studionet, endpoint: CONFIG.STUDIO_RPC_URL };
+  if (usingMetaMask) cfg.provider = window.ethereum;
+  else if (account) cfg.account = account;
+  client = createClient(cfg);
+}
+function refreshAccountUI() {
+  $("accountAddr").textContent = account
+    ? (typeof account === "string" ? account : account.address) + (usingMetaMask ? " (MetaMask)" : " (akun demo lokal)")
+    : "—";
+}
+account = loadLocalAccount();
+buildClient();
+refreshAccountUI();
+setStatus($("connStatus"), contractReady
+  ? "Siap. Membaca kasus gratis; menulis butuh test GEN di akun di atas."
+  : "Alamat kontrak belum diisi. Deploy dulu di Studio, lalu isi CONFIG.CONTRACT_ADDRESS di file ini.", contractReady ? "ok" : "busy");
+
+$("newAccountBtn").addEventListener("click", () => {
+  localStorage.removeItem("refundJudgePrivateKey");
+  usingMetaMask = false;
+  account = loadLocalAccount();
+  buildClient();
+  refreshAccountUI();
+  setStatus($("connStatus"), "Akun demo baru dibuat: " + account.address + ". Isi test GEN dulu sebelum menulis.", "busy");
+});
+$("metamaskBtn").addEventListener("click", async () => {
+  if (!window.ethereum) {
+    setStatus($("connStatus"), "MetaMask tidak ditemukan di browser ini. Pakai akun demo lokal, atau buka halaman ini di browser dengan MetaMask.", "err");
+    return;
+  }
+  try {
+    const addrs = await window.ethereum.request({ method: "eth_requestAccounts" });
+    usingMetaMask = true;
+    account = addrs[0];
+    buildClient();
+    refreshAccountUI();
+    setStatus($("connStatus"), "MetaMask terhubung: " + account + ". Pastikan MetaMask di jaringan StudioNet (chain 61999).", "ok");
+  } catch (e) {
+    setStatus($("connStatus"), "Gagal menghubungkan MetaMask: " + (e?.message || e), "err");
+  }
+});
+
+/* ---------- writes ---------- */
+async function writeTx(functionName, args, statusEl, busyMsg) {
+  setStatus(statusEl, busyMsg, "busy");
+  const hash = await client.writeContract({
+    account,
+    address: CONFIG.CONTRACT_ADDRESS,
+    functionName,
+    args,
+    value: 0n,
+  });
+  setStatus(statusEl, "Terkirim: " + hash + " — menunggu finalisasi konsensus…", "busy");
+  await client.waitForTransactionReceipt({ hash, waitUntil: "finalized" });
+  return hash;
+}
+
+/* ---------- file a case ---------- */
+$("openCaseForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!contractReady) return;
+  try {
+    const hash = await writeTx("open_case",
+      [$("seller").value.trim(), $("buyer").value.trim(), $("item").value.trim(), $("amount").value.trim(), CONFIG.POLICY_VERSION],
+      $("openCaseStatus"), "Membuka kasus… (konsensus butuh waktu)");
+    setStatus($("openCaseStatus"), "Kasus dibuka. Tx: " + hash, "ok");
+    e.target.reset();
+    await loadCases();
+  } catch (err) {
+    setStatus($("openCaseStatus"), "Gagal membuka kasus: " + (err?.message || err), "err");
+  }
+});
+
+/* ---------- demo cases ---------- */
+for (const demo of DEMO_CASES) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = demo.name;
+  btn.disabled = !contractReady;
+  btn.addEventListener("click", async () => {
+    try {
+      const hash = await writeTx("open_case",
+        [demo.seller, demo.buyer, demo.item, demo.amount, CONFIG.POLICY_VERSION],
+        $("demoStatus"), "Membuka kasus demo…");
+      // Submit both sides' evidence so the jury has something to read.
+      setStatus($("demoStatus"), "Kasus dibuka (" + hash + ") — mengirim bukti pembeli…", "busy");
+      const count = norm(await client.readContract({ address: CONFIG.CONTRACT_ADDRESS, functionName: "get_case_count", args: [] }));
+      const caseId = BigInt(Number(count) - 1);
+      await writeTx("submit_evidence", [caseId, "buyer", demo.buyerEvidence], $("demoStatus"), "Mengirim bukti pembeli…");
+      await writeTx("submit_evidence", [caseId, "seller", demo.sellerEvidence], $("demoStatus"), "Mengirim bukti penjual…");
+      setStatus($("demoStatus"), "Kasus demo #" + Number(caseId) + " siap — buka di daftar dan minta juri memutuskan.", "ok");
+      await loadCases();
+      selectCase(Number(caseId));
+    } catch (err) {
+      setStatus($("demoStatus"), "Gagal membuka kasus demo: " + (err?.message || err), "err");
+    }
+  });
+  $("demoGrid").appendChild(btn);
+}
+
+/* ---------- case list ---------- */
+async function loadCases() {
+  if (!contractReady) {
+    setStatus($("listStatus"), "Isi alamat kontrak dulu (CONFIG di file ini).", "busy");
+    return;
+  }
+  setStatus($("listStatus"), "Memuat kasus…", "busy");
+  try {
+    const raw = await client.readContract({ address: CONFIG.CONTRACT_ADDRESS, functionName: "list_cases", args: [] });
+    const cases = norm(raw || {});
+    const ids = Object.keys(cases).map(Number).sort((a, b) => a - b);
+    const box = $("cases");
+    box.innerHTML = "";
+    if (ids.length === 0) {
+      setStatus($("listStatus"), "Belum ada kasus. Buka kasus pertama di atas, atau coba kasus demo.", "");
+      return;
+    }
+    setStatus($("listStatus"), ids.length + " kasus.", "ok");
+    for (const id of ids) {
+      const c = cases[String(id)];
+      const div = document.createElement("div");
+      div.className = "case" + (selectedCaseId === id ? " selected" : "");
+      div.innerHTML = "<strong>#" + id + " — " + esc(c.item) + "</strong>" + verdictBadge(c)
+        + "<br><span class='muted'>" + esc(c.seller) + " ↔ " + esc(c.buyer) + " · " + esc(c.amount) + "</span>"
+        + (c.status === "ruled" ? "<br>" + esc(c.reason) : "");
+      div.addEventListener("click", () => selectCase(id));
+      box.appendChild(div);
+    }
+  } catch (err) {
+    setStatus($("listStatus"), "Gagal memuat kasus: " + (err?.message || err), "err");
+  }
+}
+$("refreshBtn").addEventListener("click", loadCases);
+
+/* ---------- case detail ---------- */
+async function selectCase(id) {
+  selectedCaseId = id;
+  $("caseDetail").hidden = false;
+  $("detailTitle").textContent = "#" + id;
+  try {
+    const c = norm(await client.readContract({ address: CONFIG.CONTRACT_ADDRESS, functionName: "get_case", args: [BigInt(id)] }));
+    const ruled = c.status === "ruled";
+    $("detailBody").innerHTML =
+      "<p><strong>Barang:</strong> " + esc(c.item) + " · <strong>Harga:</strong> " + esc(c.amount) + "</p>"
+      + "<p><strong>Penjual:</strong> " + esc(c.seller) + " · <strong>Pembeli:</strong> " + esc(c.buyer) + "</p>"
+      + "<p><strong>Status:</strong> " + esc(c.status) + verdictBadge(c) + "</p>"
+      + "<h3>Bukti pembeli</h3><div class='evidence'>" + esc(c.buyer_evidence || "(belum ada bukti)") + "</div>"
+      + "<h3>Bukti penjual</h3><div class='evidence'>" + esc(c.seller_evidence || "(belum ada bukti)") + "</div>"
+      + (ruled
+        ? "<div class='verdict-box'><strong>Putusan juri: " + (c.verdict === "refund" ? "REFUND" : "TIDAK ADA REFUND") + "</strong><br>"
+          + esc(c.reason) + "<br><span class='muted'>Kode alasan: " + esc(c.reason_code) + " · Kebijakan " + esc(c.policy_version) + "</span></div>"
+        : "<p class='muted'>Belum diputuskan. Tambah bukti dulu bila perlu, lalu minta juri memutuskan.</p>");
+    $("ruleBtn").disabled = !contractReady || ruled;
+    $("evidenceBtn").disabled = !contractReady || ruled;
+    document.querySelectorAll("#cases .case").forEach((el, i) => el.classList.toggle("selected", i === id));
+  } catch (err) {
+    $("detailBody").innerHTML = "<p class='status err'>Gagal memuat detail: " + esc(err?.message || err) + "</p>";
+  }
+}
+
+$("evidenceForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (selectedCaseId === null || !contractReady) return;
+  try {
+    const hash = await writeTx("submit_evidence",
+      [BigInt(selectedCaseId), $("evSide").value, $("evText").value.trim()],
+      $("evidenceStatus"), "Mengirim bukti…");
+    setStatus($("evidenceStatus"), "Bukti terkirim. Tx: " + hash, "ok");
+    e.target.reset();
+    await selectCase(selectedCaseId);
+    await loadCases();
+  } catch (err) {
+    setStatus($("evidenceStatus"), "Gagal mengirim bukti: " + (err?.message || err), "err");
+  }
+});
+
+$("ruleBtn").addEventListener("click", async () => {
+  if (selectedCaseId === null || !contractReady) return;
+  try {
+    const hash = await writeTx("rule", [BigInt(selectedCaseId)], $("ruleStatus"),
+      "Juri sedang memutuskan… (ini langkah konsensus, bisa makan waktu)");
+    const res = norm(await client.readContract({ address: CONFIG.CONTRACT_ADDRESS, functionName: "get_case", args: [BigInt(selectedCaseId)] }));
+    setStatus($("ruleStatus"), "Putusan: " + (res.verdict === "refund" ? "REFUND" : "TIDAK ADA REFUND") + " — " + res.reason + " (tx " + hash + ")", "ok");
+    await selectCase(selectedCaseId);
+    await loadCases();
+  } catch (err) {
+    setStatus($("ruleStatus"), "Gagal meminta putusan: " + (err?.message || err), "err");
+  }
+});
+
+/* ---------- init ---------- */
+loadCases();
+</script>
+</body>
+</html>
